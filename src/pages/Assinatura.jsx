@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { supabase } from '../supabaseClient';
 import { CreditCard, Loader2, CheckCircle2 } from 'lucide-react';
+import { estaNoAppAndroid, playBillingDisponivel, comprarNoGooglePlay } from '../playBilling';
 
 export default function Assinatura({ session }) {
   const [nome, setNome] = useState(session?.user?.user_metadata?.full_name || '');
@@ -8,6 +9,31 @@ export default function Assinatura({ session }) {
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState('');
   const [linkPagamento, setLinkPagamento] = useState('');
+  const [assinaturaPlayOk, setAssinaturaPlayOk] = useState(false);
+  const noApp = estaNoAppAndroid();
+  const playPronto = noApp && playBillingDisponivel();
+
+  const assinarPeloPlay = async () => {
+    setErro('');
+    setCarregando(true);
+    try {
+      const { resposta, purchaseToken, sku } = await comprarNoGooglePlay();
+      const { data: sess } = await supabase.auth.getSession();
+      const r = await fetch('/api/verify-play-purchase', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sess?.session?.access_token}` },
+        body: JSON.stringify({ purchaseToken, sku }),
+      });
+      const d = await r.json();
+      if (!r.ok) { await resposta.complete('fail'); throw new Error(d.error || 'Não foi possível confirmar a assinatura.'); }
+      await resposta.complete('success');
+      setAssinaturaPlayOk(true);
+    } catch (err) {
+      if (err?.name !== 'AbortError') setErro(err.message || 'Compra cancelada.');
+    } finally {
+      setCarregando(false);
+    }
+  };
 
   const assinar = async (e) => {
     e.preventDefault();
@@ -74,7 +100,21 @@ export default function Assinatura({ session }) {
 
       {erro && <div className="assinatura-erro">{erro}</div>}
 
-      {linkPagamento ? (
+      {noApp ? (
+        assinaturaPlayOk ? (
+          <div className="assinatura-sucesso"><CheckCircle2 size={18} /> Assinatura ativada! Obrigado.</div>
+        ) : playPronto ? (
+          <>
+            <p className="sub">7 dias grátis; depois R$ 19,90 por mês, cobrados pelo Google Play. Cancele em Google Play &gt; Assinaturas.</p>
+            <button type="button" className="assinatura-btn" onClick={assinarPeloPlay} disabled={carregando}>
+              {carregando ? <Loader2 size={16} className="spin" /> : <CreditCard size={16} />}
+              Assinar pelo Google Play
+            </button>
+          </>
+        ) : (
+          <p className="sub">A assinatura neste aplicativo estará disponível em breve.</p>
+        )
+      ) : linkPagamento ? (
         <div className="assinatura-sucesso">
           <CheckCircle2 size={18} />
           Assinatura criada! Se a página de pagamento não abriu, <a href={linkPagamento} target="_blank" rel="noopener noreferrer">clique aqui</a>.
